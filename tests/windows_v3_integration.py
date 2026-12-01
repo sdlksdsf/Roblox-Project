@@ -83,8 +83,9 @@ def main() -> None:
 
     processes: list[subprocess.Popen] = []
     log_handles = []
+    temp_manager = tempfile.TemporaryDirectory(prefix="arena-v3-windows-test-", ignore_cleanup_errors=True)
     try:
-        with tempfile.TemporaryDirectory(prefix="arena-v3-windows-test-") as temp_name:
+        with temp_manager as temp_name:
             temp = Path(temp_name)
             direct_port = free_port()
             local_port = free_port()
@@ -149,6 +150,19 @@ def main() -> None:
             mock_js = (ROOT / "tests" / "fixtures" / "mock_roblox_mcp.js").resolve()
             node = shutil.which("node")
             (mock_roblox / "mcp.bat").write_text(f'@echo off\r\n"{node}" "{mock_js}"\r\n', encoding="utf-8")
+            mock_probe = subprocess.run(
+                ["cmd.exe", "/c", str(mock_roblox / "mcp.bat")],
+                input='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n',
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if mock_probe.returncode or '"id":1' not in mock_probe.stdout:
+                raise RuntimeError(
+                    f"Isolated mock MCP failed its direct probe: code={mock_probe.returncode}\n"
+                    f"stdout={mock_probe.stdout}\nstderr={mock_probe.stderr}"
+                )
+            print("PASS: isolated mock MCP answers a direct stdio initialize request")
             child_env = os.environ.copy()
             child_env["LOCALAPPDATA"] = str(mock_appdata)
             launcher_log = (temp / "launcher.log").open("w+", encoding="utf-8")
@@ -280,6 +294,7 @@ def main() -> None:
             stop_tree(process)
         for handle in log_handles:
             handle.close()
+        temp_manager.cleanup()
 
 
 if __name__ == "__main__":
