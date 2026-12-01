@@ -165,6 +165,7 @@ def main() -> None:
             print("PASS: isolated mock MCP answers a direct stdio initialize request")
             child_env = os.environ.copy()
             child_env["LOCALAPPDATA"] = str(mock_appdata)
+            child_env["ARENA_MOCK_MCP_TRACE"] = "1"
             launcher_log = (temp / "launcher.log").open("w+", encoding="utf-8")
             log_handles.append(launcher_log)
             launcher = subprocess.Popen(

@@ -2,8 +2,13 @@
 
 const readline = require("node:readline");
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const trace = (message) => {
+  if (process.env.ARENA_MOCK_MCP_TRACE === "1") console.error(`[mock-mcp] ${message}`);
+};
+trace(`started pid=${process.pid}`);
 
 function send(value) {
+  trace(`sending id=${value.id}`);
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
@@ -12,6 +17,7 @@ function textResult(id, value) {
 }
 
 input.on("line", (line) => {
+  trace(`received ${line}`);
   let request;
   try { request = JSON.parse(line); } catch (_error) { return; }
   if (request.id === undefined || request.id === null) return;
@@ -33,3 +39,6 @@ input.on("line", (line) => {
     textResult(request.id, { ok: true, mock: true, tool: name, arguments: args });
   }
 });
+
+input.on("close", () => trace("stdin closed"));
+process.on("exit", (code) => trace(`exit code=${code}`));
