@@ -65,6 +65,11 @@ class DirectBridgeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("class ArenaDirectController", script)
         self.assertNotIn(self.key, script)
+        status, config = self.request("GET", "/bridge-config.js", authorized=False)
+        self.assertEqual(status, 200)
+        self.assertIn("relayOrigin: window.location.origin", config)
+        self.assertIn('localOrigin: "http://127.0.0.1:8766"', config)
+        self.assertNotIn(self.key, config)
         status, _ = self.request("GET", "/roblox-mcp?action=agent-status", authorized=False)
         self.assertEqual(status, 403)
 

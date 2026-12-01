@@ -38,7 +38,7 @@ jobs:
           node-version: "22"
 
       - name: Compile Python sources
-        run: python -m py_compile tools/arena_direct_server.py tools/arena_direct_client.py tools/generate_direct_launcher.py tests/windows_v3_integration.py
+        run: python -m py_compile tools/arena_direct_server.py tools/arena_direct_client.py tools/generate_direct_launcher.py tests/windows_v4_integration.py
 
       - name: Run protocol and launcher-generation tests
         run: python -m unittest discover -s tests -v
@@ -49,10 +49,13 @@ jobs:
       - name: Run browser controller tests
         run: node --test tests/test_direct_bridge_js.cjs
 
-      - name: Run real Windows launcher integration with isolated mock Studio MCP
+      - name: Check dependency-free real-Chrome CDP harness
+        run: node --check tests/windows_browser_bridge.cjs
+
+      - name: Run real Windows launcher and Chrome integration with isolated mock Studio MCP
         env:
-          ARENA_RUN_WINDOWS_V3_INTEGRATION: "1"
-        run: python tests/windows_v3_integration.py
+          ARENA_RUN_WINDOWS_V4_INTEGRATION: "1"
+        run: python tests/windows_v4_integration.py
 
       - name: Publish API-readable integration report
         if: always()
@@ -60,11 +63,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $report = if (Test-Path "windows-v3-report.txt") { Get-Content -Raw "windows-v3-report.txt" } else { "Integration did not produce a report; an earlier workflow step failed." }
+          $report = if (Test-Path "windows-v4-report.txt") { Get-Content -Raw "windows-v4-report.txt" } else { "Integration did not produce a report; an earlier workflow step failed." }
           if ($report.Length -gt 55000) { $report = $report.Substring($report.Length - 55000) }
-          $conclusion = if ($report -match "ALL WINDOWS V3 INTEGRATION CHECKS PASSED") { "success" } else { "failure" }
+          $conclusion = if ($report -match "ALL WINDOWS V4 INTEGRATION CHECKS PASSED") { "success" } else { "failure" }
           $payload = @{
-            name = "Windows v3 integration report"
+            name = "Windows v4 integration report"
             head_sha = $env:GITHUB_SHA
             status = "completed"
             conclusion = $conclusion

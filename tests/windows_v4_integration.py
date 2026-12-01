@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Real-Windows integration test for the v3 launcher using a mock Studio MCP.
+"""Real-Windows and real-Chrome integration test for v4 with isolated mock MCP.
 
 This never touches a real Roblox installation. The PowerShell child receives an
 isolated LOCALAPPDATA containing only the mock mcp.bat. Intended for GitHub
-Actions windows-latest with ARENA_RUN_WINDOWS_V3_INTEGRATION=1.
+Actions windows-latest with ARENA_RUN_WINDOWS_V4_INTEGRATION=1.
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import urllib.error
@@ -56,6 +58,29 @@ def request(method: str, url: str, *, body=None, headers=None, timeout=15):
         return error.code, value, dict(error.headers)
 
 
+def request_text(method: str, url: str, *, headers=None, timeout=15):
+    req = urllib.request.Request(url, method=method, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return response.status, response.read().decode("utf-8"), dict(response.headers)
+
+
+def find_chrome() -> str:
+    candidates = []
+    for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.environ.get(variable)
+        if base:
+            candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+            candidates.append(Path(base) / "Chromium" / "Application" / "chrome.exe")
+    for executable in ("chrome.exe", "chrome", "chromium"):
+        found = shutil.which(executable)
+        if found:
+            return found
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise RuntimeError("windows-latest Chrome/Chromium was not found; real-browser validation cannot be skipped")
+
+
 def stop_tree(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
@@ -70,7 +95,7 @@ def stop_tree(process: subprocess.Popen) -> None:
 
 
 def main() -> None:
-    if os.name != "nt" or os.environ.get("ARENA_RUN_WINDOWS_V3_INTEGRATION") != "1":
+    if os.name != "nt" or os.environ.get("ARENA_RUN_WINDOWS_V4_INTEGRATION") != "1":
         raise SystemExit("Refusing to run the isolated Windows mock outside its explicit CI test environment")
     if not shutil.which("node") or not shutil.which("powershell.exe"):
         raise RuntimeError("windows-latest Node and Windows PowerShell are required")
@@ -83,7 +108,8 @@ def main() -> None:
 
     processes: list[subprocess.Popen] = []
     log_handles = []
-    temp_manager = tempfile.TemporaryDirectory(prefix="arena-v3-windows-test-", ignore_cleanup_errors=True)
+    browser_lines = []
+    temp_manager = tempfile.TemporaryDirectory(prefix="arena-v4-windows-test-", ignore_cleanup_errors=True)
     try:
         with temp_manager as temp_name:
             temp = Path(temp_name)
@@ -109,7 +135,7 @@ def main() -> None:
             )
             if parsed.returncode:
                 raise RuntimeError(f"PowerShell parser rejected the launcher: {parsed.stdout}\n{parsed.stderr}")
-            print("PASS: Windows PowerShell parser accepted the generated v3 source")
+            print("PASS: Windows PowerShell parser accepted the generated v4 source")
 
             config = {
                 "host": "127.0.0.1",
@@ -204,6 +230,23 @@ def main() -> None:
             assert boot["studio_id"] == "mock-windows-studio", boot
             print("PASS: Windows launcher started, completed mock MCP handshake, and bootstrapped localhost")
 
+            local_origin = f"http://127.0.0.1:{local_port}"
+            status, html, html_headers = request_text("GET", f"{local_base}/bridge")
+            assert status == 200 and "Direct Studio Bridge" in html, html[:500]
+            assert "bridge-config.js" in html and "v4" in html
+            assert PUBLIC_ORIGIN in html_headers.get("Content-Security-Policy", ""), html_headers
+            status, script, _ = request_text("GET", f"{local_base}/bridge.js")
+            assert status == 200 and "class ArenaDirectController" in script
+            status, browser_config, _ = request_text("GET", f"{local_base}/bridge-config.js")
+            assert status == 200 and PUBLIC_ORIGIN in browser_config and local_origin in browser_config
+            assert BRIDGE_KEY not in html + script + browser_config
+            assert LOCAL_KEY not in html + script + browser_config
+            status, local_boot, _ = request(
+                "POST", f"{local_base}/bootstrap", body={}, headers={"Origin": local_origin}, timeout=5
+            )
+            assert status == 200 and local_boot["session_id"] == boot["session_id"], local_boot
+            print("PASS: launcher serves secret-free local UI and accepts its exact loopback origin")
+
             status, _, headers = request(
                 "OPTIONS", f"{local_base}/bootstrap",
                 headers={**origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"},
@@ -211,6 +254,11 @@ def main() -> None:
             assert status == 204, status
             assert headers.get("Access-Control-Allow-Origin") == PUBLIC_ORIGIN, headers
             assert headers.get("Access-Control-Allow-Private-Network") == "true", headers
+            status, _, local_headers = request(
+                "OPTIONS", f"{local_base}/bootstrap",
+                headers={"Origin": local_origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"},
+            )
+            assert status == 204 and local_headers.get("Access-Control-Allow-Origin") == local_origin, local_headers
             status, _, _ = request("POST", f"{local_base}/bootstrap", body={}, headers={"Origin": "https://attacker.invalid"})
             assert status == 403, status
             status, _, _ = request("GET", f"{local_base}/health", headers={**origin, "X-Arena-Local-Key": "wrong-key"})
@@ -262,8 +310,8 @@ def main() -> None:
                 return called["text"]
 
             diagnosis = json.loads(round_trip("relay_diagnose", {}, 910001))
-            assert diagnosis["version"] == "3.0.0", diagnosis
-            assert diagnosis["transport"] == "authenticated-preview-browser-plus-localhost", diagnosis
+            assert diagnosis["version"] == "4.0.0", diagnosis
+            assert diagnosis["transport"] == "localhost-page-plus-authenticated-relay", diagnosis
             studios = json.loads(round_trip("list_roblox_studios", {}, 910002))
             assert studios["studios"][0]["id"] == "mock-windows-studio", studios
             state = json.loads(round_trip("get_studio_state", {"studio_id": "mock-windows-studio"}, 910003))
@@ -272,9 +320,67 @@ def main() -> None:
             assert mock_edit["mock"] and mock_edit["tool"] == "execute_luau", mock_edit
             print("PASS: four sustained Windows MCP round trips (diagnose, list, state, edit-call)")
 
-            print("ALL WINDOWS V3 INTEGRATION CHECKS PASSED")
+            chrome_path = find_chrome()
+            browser_lines = []
+            output_queue = queue.Queue()
+            browser = subprocess.Popen(
+                [
+                    shutil.which("node"), str(ROOT / "tests" / "windows_browser_bridge.cjs"),
+                    chrome_path, f"{local_base}/bridge", PUBLIC_ORIGIN, str(direct_port),
+                ],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1,
+            )
+            processes.append(browser)
+
+            def collect_browser_output():
+                assert browser.stdout is not None
+                for line in browser.stdout:
+                    clean = line.rstrip()
+                    browser_lines.append(clean)
+                    output_queue.put(clean)
+
+            collector = threading.Thread(target=collect_browser_output, daemon=True)
+            collector.start()
+            browser_deadline = time.monotonic() + 60
+            connected = False
+            while time.monotonic() < browser_deadline and not connected:
+                if browser.poll() is not None:
+                    raise RuntimeError("Real Chrome exited before connection:\n" + "\n".join(browser_lines[-80:]))
+                try:
+                    line = output_queue.get(timeout=0.5)
+                    print(line)
+                    connected = line == "BROWSER_CONNECTED"
+                except queue.Empty:
+                    pass
+            if not connected:
+                raise RuntimeError("Real Chrome did not confirm connection:\n" + "\n".join(browser_lines[-80:]))
+            print("PASS: real Chrome loaded the launcher UI and confirmed Arena registration without LNA bypasses")
+
+            browser_rpc = 920001
+            status, queued, _ = request(
+                "POST", f"{direct_base}?action=agent-enqueue",
+                body={"session_id": boot["session_id"], "rpc_id": browser_rpc, "method": "tools/call", "params": {"name": "get_studio_state", "arguments": {"studio_id": "mock-windows-studio"}}},
+                headers={"X-Bridge-Key": BRIDGE_KEY},
+            )
+            assert status == 200, queued
+            status, waiting, _ = request(
+                "GET", f"{direct_base}?action=agent-wait-reply&rpc_id={browser_rpc}&timeout=15",
+                headers={"X-Bridge-Key": BRIDGE_KEY}, timeout=20,
+            )
+            assert status == 200 and waiting.get("ready"), {"waiting": waiting, "browser": browser_lines[-80:]}
+            browser_text = waiting["response"]["result"]["content"][0]["text"]
+            browser_state = json.loads(browser_text)
+            assert browser_state["mode"] == "Edit" and browser_state["studio_id"] == "mock-windows-studio", browser_state
+            status, online, _ = request("GET", f"{direct_base}?action=agent-status", headers={"X-Bridge-Key": BRIDGE_KEY})
+            assert status == 200 and online["online"], online
+            print("PASS: real Chrome completed an end-to-end Arena-relay-launcher-Studio MCP round trip")
+
+            print("ALL WINDOWS V4 INTEGRATION CHECKS PASSED")
     except Exception:
-        report = ["WINDOWS V3 INTEGRATION FAILED", "", traceback.format_exc()]
+        report = ["WINDOWS V4 INTEGRATION FAILED", "", traceback.format_exc()]
+        if browser_lines:
+            report.append("\n--- real Chrome output (test credentials only) ---\n" + "\n".join(browser_lines[-100:]))
         for handle in log_handles:
             try:
                 handle.flush()
@@ -284,12 +390,12 @@ def main() -> None:
                 print(report[-1])
             except Exception:
                 pass
-        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v3-report.txt"
+        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v4-report.txt"
         report_path.write_text("\n".join(report), encoding="utf-8")
         raise
     else:
-        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v3-report.txt"
-        report_path.write_text("ALL WINDOWS V3 INTEGRATION CHECKS PASSED\n", encoding="utf-8")
+        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v4-report.txt"
+        report_path.write_text("ALL WINDOWS V4 INTEGRATION CHECKS PASSED\n", encoding="utf-8")
     finally:
         for process in reversed(processes):
             stop_tree(process)

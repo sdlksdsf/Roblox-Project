@@ -26,10 +26,10 @@ class ArenaDirectController {
 
   async bootstrap() {
     this.onState({ phase: "local", message: "Contacting the Windows launcher on localhost…" });
-    void this.telemetry("local-bootstrap-start", "Contacting 127.0.0.1:8766");
+    void this.telemetry("local-bootstrap-start", "Contacting the Windows loopback listener");
     const boot = await this.local("/bootstrap", {
       method: "POST",
-      body: { client: "arena-direct-browser", version: "3.0.0" },
+      body: { client: "arena-direct-browser", version: "4.0.0" },
       timeout: 20,
     });
     if (!boot || boot.ok !== true) {
@@ -203,12 +203,15 @@ async function responseJson(response, label) {
 }
 
 function createBrowserTransport() {
+  const config = window.ARENA_DIRECT_CONFIG || {};
+  const localOrigin = config.localOrigin || "http://127.0.0.1:8766";
+  const relayOrigin = config.relayOrigin || window.location.origin;
   const local = async (path, options = {}) => {
     const delay = browserDelay(options.timeout || 20);
     try {
       const headers = { Accept: "application/json", "Content-Type": "application/json" };
       if (options.key) headers["X-Arena-Local-Key"] = options.key;
-      const response = await fetch(`http://127.0.0.1:8766${path}`, {
+      const response = await fetch(`${localOrigin}${path}`, {
         method: options.method || "GET",
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -232,7 +235,7 @@ function createBrowserTransport() {
       const body = options.rawBody !== undefined
         ? options.rawBody
         : options.body !== undefined ? JSON.stringify(options.body) : undefined;
-      const response = await fetch(`${window.location.origin}/roblox-mcp?${query}`, {
+      const response = await fetch(`${relayOrigin}/roblox-mcp?${query}`, {
         method: options.method || "GET",
         headers,
         body,
@@ -249,6 +252,11 @@ function createBrowserTransport() {
 
 function startBrowserBridge() {
   const byId = (id) => document.getElementById(id);
+  const config = window.ARENA_DIRECT_CONFIG || {};
+  const localOrigin = config.localOrigin || "http://127.0.0.1:8766";
+  const relayOrigin = config.relayOrigin || window.location.origin;
+  const localUrl = `${localOrigin}/bridge`;
+  const isLocalPage = ["127.0.0.1", "localhost", "::1"].includes(window.location.hostname);
   const logElement = byId("event-log");
   const log = (message) => {
     const line = document.createElement("div");
@@ -267,19 +275,35 @@ function startBrowserBridge() {
     if (state.studioId) byId("studio-id").textContent = state.studioId;
     if (state.toolCount !== undefined) byId("tool-count").textContent = String(state.toolCount);
   };
-  const telemetry = (event, message) => fetch("/bridge-telemetry", {
+  const telemetry = (event, message) => fetch(`${relayOrigin}/bridge-telemetry`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Accept": "application/json" },
     body: JSON.stringify({ event, message: String(message).slice(0, 450) }),
     cache: "no-store",
   }).catch(() => {});
+  byId("clear-log").addEventListener("click", () => { logElement.textContent = ""; });
+
+  if (!isLocalPage) {
+    const openLocal = byId("open-local");
+    openLocal.hidden = false;
+    openLocal.href = localUrl;
+    byId("reconnect").textContent = "Open local bridge";
+    byId("reconnect").addEventListener("click", () => window.open(localUrl, "_blank", "noopener,noreferrer"));
+    onState({
+      phase: "local",
+      message: "Run the v4 launcher, then open its local bridge page. Public previews cannot reliably access localhost.",
+    });
+    log("Public preview loaded. Use the v4 localhost page to avoid the browser loopback-permission boundary.");
+    void telemetry("page-loaded", `publicOrigin=${window.location.origin}; localUiRequired=true`);
+    return;
+  }
+
+  byId("reconnect").addEventListener("click", () => window.location.reload());
   const transport = createBrowserTransport();
   const controller = new ArenaDirectController({ ...transport, log, onState, telemetry });
-  byId("reconnect").addEventListener("click", () => window.location.reload());
-  byId("clear-log").addEventListener("click", () => { logElement.textContent = ""; });
   window.addEventListener("beforeunload", () => controller.stop());
-  log("Bridge tab started. Contacting the local v3 launcher…");
-  void telemetry("page-loaded", `origin=${window.location.origin}; topLevel=${window.top === window.self}; secure=${window.isSecureContext}`);
+  log("Local v4 bridge started. Contacting the Windows launcher…");
+  void telemetry("page-loaded", `localOrigin=${window.location.origin}; relayOrigin=${relayOrigin}`);
   controller.run();
 }
 

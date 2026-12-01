@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the v3 local-only Windows launcher from the user's proven MCP payload.
+"""Generate the v4 local-only Windows launcher from the user's proven MCP payload.
 
 Secrets are read from .arena/direct-bridge/config.json and written only to the
 ignored output launcher. The generated PowerShell makes no outbound relay calls:
-Arena access is performed by the authenticated preview browser tab.
+the browser uses a launcher-served localhost page to reach the authenticated relay.
 """
 
 from __future__ import annotations
@@ -20,14 +20,18 @@ from pathlib import Path
 
 LOCAL_TRANSPORT = r'''
 # ------------------------------------------- authenticated localhost transport
-# PowerShell never calls the public relay. The Arena preview browser tab does.
+# PowerShell never calls the public relay. A same-origin localhost browser page does.
 $relayOrigin = ([Uri]$RelayUrl).GetLeftPart([UriPartial]::Authority)
-$bridgePageUrl = "$relayOrigin/bridge"
+$localOrigin = "http://127.0.0.1:$LocalPort"
+$bridgePageUrl = "$localOrigin/bridge"
+$previewPageUrl = "$relayOrigin/bridge"
+$BridgeHtmlBase64 = '__ARENA_BRIDGE_HTML_BASE64__'
+$BridgeJsBase64 = '__ARENA_BRIDGE_JS_BASE64__'
 $script:relayRegistered = $false
 $script:lastBrowserContact = $null
 $registration = @{
     session_id  = $sessionId
-    machine     = "PowerShell-Local-v3"
+    machine     = "PowerShell-Local-v4"
     launcher    = "arena_direct_local.ps1"
     init_raw    = (@{ result = @{ serverInfo = @{ name = "ArenaDirectLocal"; version = $PIPELINE_VERSION } } } | ConvertTo-Json -Depth 8 -Compress)
     tools_raw   = (@{ result = @{ tools = $tools } } | ConvertTo-Json -Depth 10 -Compress)
@@ -35,20 +39,24 @@ $registration = @{
 }
 
 function Add-LocalCors {
-    param($Response)
-    $Response.AppendHeader("Access-Control-Allow-Origin", $relayOrigin)
+    param($Response, [string]$Origin)
+    if ($Origin -eq $relayOrigin -or $Origin -eq $localOrigin) {
+        $Response.AppendHeader("Access-Control-Allow-Origin", $Origin)
+    }
     $Response.AppendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-    $Response.AppendHeader("Access-Control-Allow-Headers", "Content-Type, X-Arena-Local-Key")
+    $Response.AppendHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Arena-Local-Key")
+    # Harmless compatibility for older PNA browsers; current Chrome uses LNA permission.
     $Response.AppendHeader("Access-Control-Allow-Private-Network", "true")
     $Response.AppendHeader("Vary", "Origin")
     $Response.AppendHeader("Cache-Control", "no-store")
     $Response.AppendHeader("X-Content-Type-Options", "nosniff")
+    $Response.AppendHeader("Referrer-Policy", "no-referrer")
 }
 
 function Write-LocalEmpty {
     param($Context, [int]$StatusCode)
     $response = $Context.Response
-    Add-LocalCors -Response $response
+    Add-LocalCors -Response $response -Origin ([string]$Context.Request.Headers["Origin"])
     $response.StatusCode = $StatusCode
     $response.ContentLength64 = 0
     $response.Close()
@@ -59,11 +67,26 @@ function Write-LocalJson {
     $json = $Value | ConvertTo-Json -Depth 20 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     $response = $Context.Response
-    Add-LocalCors -Response $response
+    Add-LocalCors -Response $response -Origin ([string]$Context.Request.Headers["Origin"])
     $response.StatusCode = $StatusCode
     $response.ContentType = "application/json; charset=utf-8"
     $response.ContentLength64 = $bytes.Length
     $response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $response.Close()
+}
+
+function Write-LocalStatic {
+    param($Context, [byte[]]$Bytes, [string]$ContentType, [switch]$IsHtml)
+    $response = $Context.Response
+    Add-LocalCors -Response $response -Origin ([string]$Context.Request.Headers["Origin"])
+    $response.StatusCode = 200
+    $response.ContentType = $ContentType
+    $response.ContentLength64 = $Bytes.Length
+    if ($IsHtml) {
+        $csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' $relayOrigin; object-src 'none'; base-uri 'none'"
+        $response.AppendHeader("Content-Security-Policy", $csp)
+    }
+    $response.OutputStream.Write($Bytes, 0, $Bytes.Length)
     $response.Close()
 }
 
@@ -76,9 +99,28 @@ function Read-LocalBody {
 function Handle-LocalRequest {
     param($Context)
     $request = $Context.Request
+    $path = $request.Url.AbsolutePath.TrimEnd('/')
+
+    # Public, secret-free static UI. API credentials are only returned by the
+    # origin-checked bootstrap below; this page never needs public-to-loopback access.
+    if ($request.HttpMethod -eq "GET" -and ($path -eq "" -or $path -eq "/bridge")) {
+        Write-LocalStatic -Context $Context -Bytes ([Convert]::FromBase64String($BridgeHtmlBase64)) -ContentType "text/html; charset=utf-8" -IsHtml
+        return
+    }
+    if ($request.HttpMethod -eq "GET" -and $path -eq "/bridge.js") {
+        Write-LocalStatic -Context $Context -Bytes ([Convert]::FromBase64String($BridgeJsBase64)) -ContentType "text/javascript; charset=utf-8"
+        return
+    }
+    if ($request.HttpMethod -eq "GET" -and $path -eq "/bridge-config.js") {
+        $configJson = @{ relayOrigin = $relayOrigin; localOrigin = $localOrigin; transportVersion = $PIPELINE_VERSION } | ConvertTo-Json -Compress
+        $configBytes = [System.Text.Encoding]::UTF8.GetBytes("window.ARENA_DIRECT_CONFIG = $configJson;")
+        Write-LocalStatic -Context $Context -Bytes $configBytes -ContentType "text/javascript; charset=utf-8"
+        return
+    }
+
     $origin = [string]$request.Headers["Origin"]
-    if ($origin -ne $relayOrigin) {
-        Write-LocalJson -Context $Context -StatusCode 403 -Value @{ ok = $false; error = "Wrong browser origin. Open the bridge through the Arena live preview." }
+    if ($origin -ne $relayOrigin -and $origin -ne $localOrigin) {
+        Write-LocalJson -Context $Context -StatusCode 403 -Value @{ ok = $false; error = "Wrong browser origin. Open the v4 bridge from this launcher." }
         return
     }
     if ($request.HttpMethod -eq "OPTIONS") {
@@ -86,14 +128,13 @@ function Handle-LocalRequest {
         return
     }
 
-    $path = $request.Url.AbsolutePath.TrimEnd('/')
     if ($path -eq "/bootstrap") {
         if ($request.HttpMethod -ne "POST") {
             Write-LocalJson -Context $Context -StatusCode 405 -Value @{ ok = $false; error = "Bootstrap requires POST" }
             return
         }
         $script:lastBrowserContact = Get-Date
-        Write-Log "Arena preview tab authenticated with the local launcher." "Green"
+        Write-Log "Arena localhost browser tab authenticated with the launcher." "Green"
         Write-LocalJson -Context $Context -StatusCode 200 -Value @{
             ok          = $true
             bridge_key  = $BridgeKey
@@ -180,7 +221,7 @@ function Handle-LocalRequest {
         }
         "relay_diagnose" {
             $text = (@{
-                version = $PIPELINE_VERSION; transport = "authenticated-preview-browser-plus-localhost"
+                version = $PIPELINE_VERSION; transport = "localhost-page-plus-authenticated-relay"
                 session_id = $sessionId; studio_mcp = [bool]$script:mcpOk; studio_id = $script:studioId
                 mcp_bat = $mcpBat; exists = (Test-Path $mcpBat); local_port = $LocalPort
                 relay_origin = $relayOrigin; registered = $script:relayRegistered
@@ -207,21 +248,22 @@ try {
     $listener.Start()
 } catch {
     Write-Log ("Could not open authenticated localhost port " + $LocalPort + ": " + $_.Exception.Message) "Red"
-    Write-Log "Close any old v3 launcher, then run this file again. No firewall or admin relay is needed." "Yellow"
+    Write-Log "Close any old launcher, then run this file again. No firewall or admin relay is needed." "Yellow"
     throw
 }
 
 Write-Log ("Local-only Windows listener ready on port " + $LocalPort) "Green"
-Write-Log "PowerShell makes NO public relay requests; the Arena preview tab handles them." "DarkGray"
+Write-Log "PowerShell makes NO public relay requests; the localhost browser tab handles them." "DarkGray"
 Write-Host ""
-Write-Host "  OPEN THIS ARENA PREVIEW PAGE AND KEEP IT OPEN:" -ForegroundColor Cyan
+Write-Host "  OPEN THIS LOCAL BRIDGE PAGE AND KEEP IT OPEN:" -ForegroundColor Cyan
 Write-Host ("  " + $bridgePageUrl) -ForegroundColor Cyan
-Write-Host "  If direct opening is blocked, use the port-8765 LIVE PREVIEW inside Arena." -ForegroundColor Yellow
+Write-Host "  It avoids Chrome's public-preview loopback permission restriction." -ForegroundColor Yellow
+Write-Host ("  Public status/help page: " + $previewPageUrl) -ForegroundColor DarkGray
 Write-Host ""
 if (-not $NoOpenBrowser) {
-    try { Start-Process $bridgePageUrl } catch { Write-Log "Open the bridge URL above from the Arena live preview." "Yellow" }
+    try { Start-Process $bridgePageUrl } catch { Write-Log "Open the local bridge URL above in Chrome or Edge." "Yellow" }
 }
-Write-Log "Waiting for the preview tab to confirm Arena registration..." "Yellow"
+Write-Log "Waiting for the localhost tab to confirm Arena registration..." "Yellow"
 
 try {
     while ($listener.IsListening) {
@@ -290,10 +332,10 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     if old_params not in payload:
         raise ValueError("Could not find the original launcher parameter block")
     payload = payload.replace(old_params, new_params, 1)
-    payload = payload.replace('$PIPELINE_VERSION = "2.2.0"', '$PIPELINE_VERSION = "3.0.0"', 1)
-    payload = payload.replace("$Host.UI.RawUI.WindowTitle = \"Arena pipeline - keep open\"", "$Host.UI.RawUI.WindowTitle = \"Arena DIRECT v3 - local bridge - keep open\"", 1)
-    payload = payload.replace("ARENA PIPELINE  ->  Roblox Studio", "ARENA DIRECT LOCAL v3  ->  Roblox Studio")
-    payload = payload.replace("run ARENA_CONNECT.bat again", "run ARENA_DIRECT_CONNECT_v3.bat again")
+    payload = payload.replace('$PIPELINE_VERSION = "2.2.0"', '$PIPELINE_VERSION = "4.0.0"', 1)
+    payload = payload.replace("$Host.UI.RawUI.WindowTitle = \"Arena pipeline - keep open\"", "$Host.UI.RawUI.WindowTitle = \"Arena DIRECT v4 - local bridge - keep open\"", 1)
+    payload = payload.replace("ARENA PIPELINE  ->  Roblox Studio", "ARENA DIRECT LOCAL v4  ->  Roblox Studio")
+    payload = payload.replace("run ARENA_CONNECT.bat again", "run ARENA_DIRECT_CONNECT_v4.bat again")
     payload = payload.replace(
         "$script:studio = $null\n",
         "$script:studio = $null\n$script:studioInput = $null\n$script:studioOutput = $null\n",
@@ -336,7 +378,14 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     registration_marker = "$regBody = @{"
     if registration_marker not in payload:
         raise ValueError("Could not find the old relay loop")
-    payload = payload.split(registration_marker, 1)[0] + textwrap.dedent(LOCAL_TRANSPORT).strip() + "\n"
+    asset_dir = Path(__file__).resolve().parent
+    html_base64 = base64.b64encode((asset_dir / "arena_direct_bridge.html").read_bytes()).decode("ascii")
+    js_base64 = base64.b64encode((asset_dir / "arena_direct_bridge.js").read_bytes()).decode("ascii")
+    local_transport = textwrap.dedent(LOCAL_TRANSPORT).strip()
+    local_transport = local_transport.replace("__ARENA_BRIDGE_HTML_BASE64__", html_base64)
+    local_transport = local_transport.replace("__ARENA_BRIDGE_JS_BASE64__", js_base64)
+    assert "__ARENA_BRIDGE_" not in local_transport
+    payload = payload.split(registration_marker, 1)[0] + local_transport + "\n"
 
     # These assertions make an accidentally retained public poller a hard failure.
     assert "Invoke-RestMethod" not in payload
@@ -347,9 +396,9 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     assert "$BridgeKey" in payload and "$LocalKey" in payload
 
     batch = original.decode("utf-8-sig")
-    batch = batch.replace("build 2.2.0", "build 3.0.0")
-    batch = batch.replace("Arena pipeline - keep this window open", "Arena DIRECT v3 - keep this window open")
-    batch = batch.replace("ARENA PIPELINE - single file, nothing else needed", "ARENA DIRECT v3 - local bridge, no Supabase")
+    batch = batch.replace("build 2.2.0", "build 4.0.0")
+    batch = batch.replace("Arena pipeline - keep this window open", "Arena DIRECT v4 - keep this window open")
+    batch = batch.replace("ARENA PIPELINE - single file, nothing else needed", "ARENA DIRECT v4 - local bridge, no Supabase")
     batch = batch.replace('set "PS1=%WORKDIR%\\arena_pipeline.ps1"', 'set "PS1=%WORKDIR%\\arena_direct_local.ps1"')
     return replace_payload(batch.encode("utf-8"), payload)
 
@@ -357,7 +406,7 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path(".arena/direct-bridge/config.json"))
-    parser.add_argument("--output", type=Path, default=Path(".arena/direct-bridge/ARENA_DIRECT_CONNECT_v3.bat"))
+    parser.add_argument("--output", type=Path, default=Path(".arena/direct-bridge/ARENA_DIRECT_CONNECT_v4.bat"))
     parser.add_argument("--original", type=Path, help="Original 2.2.0 batch; default reads origin/main without switching branches")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))

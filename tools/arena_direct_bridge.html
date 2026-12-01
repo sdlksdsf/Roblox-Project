@@ -26,9 +26,11 @@
     .step b { display:block; color:var(--text); margin-bottom:3px; }
     .toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:24px 0 10px; }
     h2 { margin:0; font-size:14px; letter-spacing:.02em; }
-    .buttons { display:flex; gap:8px; }
-    button { border:1px solid var(--line); border-radius:9px; background:#151e2d; color:var(--text); padding:8px 12px; cursor:pointer; font:inherit; font-size:12px; }
-    button:hover { border-color:var(--cyan); }
+    .buttons { display:flex; gap:8px; flex-wrap:wrap; }
+    button,.button { border:1px solid var(--line); border-radius:9px; background:#151e2d; color:var(--text); padding:8px 12px; cursor:pointer; font:inherit; font-size:12px; text-decoration:none; }
+    button:hover,.button:hover { border-color:var(--cyan); }
+    .button.primary { color:#06141a; background:var(--cyan); border-color:var(--cyan); font-weight:800; }
+    [hidden] { display:none !important; }
     #event-log { height:230px; overflow:auto; background:#070a10; border:1px solid var(--line); border-radius:12px; padding:14px; font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace; color:#bdc9dc; }
     .event-line { border-bottom:1px solid #121a27; padding:3px 0; overflow-wrap:anywhere; }
     footer { color:var(--muted); font-size:12px; margin-top:18px; display:flex; justify-content:space-between; gap:14px; flex-wrap:wrap; }
@@ -42,7 +44,7 @@
     <div>
       <div class="eyebrow">No Supabase · Local Windows transport</div>
       <h1>Direct Studio Bridge</h1>
-      <p class="sub">This tab carries Arena traffic while the v3 launcher carries Roblox Studio traffic. Keep both open during development.</p>
+      <p class="sub">The v4 localhost tab carries Arena traffic while the launcher carries Roblox Studio traffic. Keep both open during development.</p>
     </div>
     <div id="status-pill" data-phase="starting"><span id="status-label">STARTING</span></div>
   </header>
@@ -57,20 +59,21 @@
   </section>
 
   <section class="instructions" aria-label="Connection requirements">
-    <div class="step"><b>1 · Run v3 on Windows</b>Use ARENA_DIRECT_CONNECT_v3.bat and leave its CMD open.</div>
-    <div class="step"><b>2 · Keep this tab open</b>It performs registration and polling through Arena’s preview connection.</div>
+    <div class="step"><b>1 · Run v4 on Windows</b>Use ARENA_DIRECT_CONNECT_v4.bat and leave its CMD open.</div>
+    <div class="step"><b>2 · Use the localhost tab</b>The launcher opens it automatically. It avoids the public-preview loopback permission.</div>
     <div class="step"><b>3 · Keep Studio in Edit</b>Enable Studio as MCP server. Closing Studio or this tab pauses the bridge.</div>
   </section>
 
   <div class="toolbar">
     <h2>Connection events</h2>
-    <div class="buttons"><button id="clear-log" type="button">Clear log</button><button id="reconnect" type="button">Reconnect</button></div>
+    <div class="buttons"><a id="open-local" class="button primary" href="http://127.0.0.1:8766/bridge" target="_blank" rel="noopener noreferrer" hidden>Open local bridge</a><button id="clear-log" type="button">Clear log</button><button id="reconnect" type="button">Reconnect</button></div>
   </div>
   <div id="event-log" role="log" aria-label="Bridge connection events"></div>
 
-  <footer><span class="secure">Authenticated localhost control · no credentials in this page</span><span>Transport v3.0.0</span></footer>
+  <footer><span class="secure">Authenticated localhost control · no credentials in the static assets</span><span>Transport v4.0.0</span></footer>
 </main>
 <noscript>This bridge needs JavaScript enabled to communicate with the local launcher.</noscript>
+<script src="/bridge-config.js"></script>
 <script src="/bridge.js" defer></script>
 </body>
 </html>

@@ -366,6 +366,9 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
         if path == "/bridge.js":
             self.send_static("arena_direct_bridge.js", "text/javascript; charset=utf-8", "bridge-script")
             return
+        if path == "/bridge-config.js":
+            self.send_static("arena_direct_bridge_config.js", "text/javascript; charset=utf-8", "bridge-config")
+            return
         if path == "/healthz":
             self.send_data(200, {"ok": True, "service": "arena-direct-bridge"}, "healthz")
             return
