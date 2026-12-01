@@ -18,8 +18,11 @@ function textResult(id, value) {
 
 input.on("line", (line) => {
   trace(`received ${line}`);
+  // Roblox's real MCP child accepts the initial BOM emitted by Windows
+  // PowerShell's process wrapper. Match that behavior in this mock.
+  const normalized = line.replace(/^\uFEFF/, "");
   let request;
-  try { request = JSON.parse(line); } catch (_error) { return; }
+  try { request = JSON.parse(normalized); } catch (_error) { return; }
   if (request.id === undefined || request.id === null) return;
   if (request.method === "initialize") {
     send({ jsonrpc: "2.0", id: request.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "MockRobloxStudio", version: "3-test" } } });
