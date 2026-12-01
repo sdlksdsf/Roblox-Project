@@ -107,12 +107,17 @@ async function forwardRelay(paused, sessionId) {
   const headers = { ...source.headers, Host: `127.0.0.1:${directPort}` };
   delete headers["content-length"];
   delete headers["Content-Length"];
+  delete headers.connection;
+  delete headers.Connection;
+  headers.Connection = "close";
   let postData = source.postData;
-  if (postData === undefined && source.hasPostData) {
+  const inlineLength = postData === undefined ? -1 : postData.length;
+  if (postData === undefined && ["POST", "PUT", "PATCH"].includes(source.method.toUpperCase())) {
     const result = await cdp.call("Network.getRequestPostData", { requestId: paused.requestId }, sessionId);
     postData = result.postData;
   }
   const body = postData === undefined ? null : Buffer.from(postData, "utf8");
+  log(`BROWSER_FORWARD ${source.method} ${target.pathname} action=${target.searchParams.get("action") || ""} inline=${inlineLength} body=${body ? body.length : 0}`);
   return new Promise((resolve, reject) => {
     const request = http.request({
       hostname: "127.0.0.1",
@@ -120,6 +125,7 @@ async function forwardRelay(paused, sessionId) {
       path: `${target.pathname}${target.search}`,
       method: source.method,
       headers,
+      agent: false,
       timeout: 40000,
     }, (response) => {
       const chunks = [];
@@ -150,6 +156,7 @@ async function main() {
   chrome = spawn(chromePath, [
     "--headless=new",
     "--disable-gpu",
+    "--no-sandbox",
     "--no-first-run",
     "--no-default-browser-check",
     "--remote-debugging-port=0",
