@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -258,14 +259,22 @@ def main() -> None:
 
             print("ALL WINDOWS V3 INTEGRATION CHECKS PASSED")
     except Exception:
+        report = ["WINDOWS V3 INTEGRATION FAILED", "", traceback.format_exc()]
         for handle in log_handles:
             try:
                 handle.flush()
                 handle.seek(0)
-                print("\n--- captured test log (test credentials only) ---\n" + handle.read())
+                content = handle.read()
+                report.append("\n--- captured test log (test credentials only) ---\n" + content)
+                print(report[-1])
             except Exception:
                 pass
+        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v3-report.txt"
+        report_path.write_text("\n".join(report), encoding="utf-8")
         raise
+    else:
+        report_path = Path(os.environ.get("GITHUB_WORKSPACE", str(ROOT))) / "windows-v3-report.txt"
+        report_path.write_text("ALL WINDOWS V3 INTEGRATION CHECKS PASSED\n", encoding="utf-8")
     finally:
         for process in reversed(processes):
             stop_tree(process)

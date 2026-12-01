@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   windows-launcher-integration:
@@ -52,3 +53,21 @@ jobs:
         env:
           ARENA_RUN_WINDOWS_V3_INTEGRATION: "1"
         run: python tests/windows_v3_integration.py
+
+      - name: Publish API-readable integration report
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $report = if (Test-Path "windows-v3-report.txt") { Get-Content -Raw "windows-v3-report.txt" } else { "Integration did not produce a report; an earlier workflow step failed." }
+          if ($report.Length -gt 55000) { $report = $report.Substring($report.Length - 55000) }
+          $conclusion = if ($report -match "ALL WINDOWS V3 INTEGRATION CHECKS PASSED") { "success" } else { "failure" }
+          $payload = @{
+            name = "Windows v3 integration report"
+            head_sha = $env:GITHUB_SHA
+            status = "completed"
+            conclusion = $conclusion
+            output = @{ title = "Direct launcher Windows validation"; summary = $report }
+          } | ConvertTo-Json -Depth 6
+          $payload | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input -
