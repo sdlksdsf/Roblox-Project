@@ -3,7 +3,7 @@
 **Verified:** 2026-12-01
 **Current result:** **Legacy relay verified; direct no-Supabase replacement is running and awaiting the Windows launcher switch.**
 
-> **Latest:** See [DIRECT_PIPELINE.md](DIRECT_PIPELINE.md). Transport v3 passed real Windows launcher integration tests and is ready for `ARENA_DIRECT_CONNECT_v3.bat` plus the Arena `/bridge` preview tab. The sections below record the earlier, successful read-only verification through the legacy relay.
+> **Latest:** See [DIRECT_PIPELINE.md](DIRECT_PIPELINE.md). Transport v4 passed real Windows + real Chrome integration tests, including an end-to-end MCP response through the launcher-served localhost UI. Use `ARENA_DIRECT_CONNECT_v4.bat` and its `127.0.0.1:8766/bridge` tab. The sections below record the earlier, successful read-only verification through the legacy relay.
 
 ## Connector source
 

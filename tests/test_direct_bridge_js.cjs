@@ -52,7 +52,7 @@ function harness(overrides = {}) {
   return { controller, events, localCalls, relayCalls, registration, telemetryEvents };
 }
 
-test("v3 bootstraps Windows and confirms registration before polling", async () => {
+test("v4 bootstraps Windows and confirms registration before polling", async () => {
   const h = harness();
   await h.controller.bootstrap();
   assert.equal(h.controller.registered, true);
@@ -68,7 +68,7 @@ test("v3 bootstraps Windows and confirms registration before polling", async () 
   ]);
 });
 
-test("v3 forwards an exact MCP request and returns the JSON-RPC reply", async () => {
+test("v4 forwards an exact MCP request and returns the JSON-RPC reply", async () => {
   const request = {
     jsonrpc: "2.0",
     id: 424242,
@@ -94,7 +94,7 @@ test("v3 forwards an exact MCP request and returns the JSON-RPC reply", async ()
   assert.equal(reply.options.session, "windows-v3-session");
 });
 
-test("v3 re-registers the same session after three transport failures", async () => {
+test("v4 re-registers the same session after three transport failures", async () => {
   const h = harness();
   await h.controller.bootstrap();
   const registrationsBefore = h.relayCalls.filter((call) => call.action === "register").length;
@@ -108,7 +108,7 @@ test("v3 re-registers the same session after three transport failures", async ()
   assert.equal(h.controller.consecutiveErrors, 0);
 });
 
-test("v3 turns a local tool failure into a JSON-RPC result instead of dropping it", async () => {
+test("v4 turns a local tool failure into a JSON-RPC result instead of dropping it", async () => {
   const request = { jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "screen_capture", arguments: {} } };
   const h = harness();
   await h.controller.bootstrap();
