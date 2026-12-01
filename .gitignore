@@ -1,0 +1,10 @@
+# Local direct-bridge configuration, credentials, generated launchers, and logs.
+.arena/
+
+# Python local artifacts.
+__pycache__/
+*.py[cod]
+
+# Roblox/local backup files.
+*.rbxl.lock
+*.rbxlx.lock

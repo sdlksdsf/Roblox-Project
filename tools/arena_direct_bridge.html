@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arena · Direct Studio Bridge</title>
+  <style>
+    :root { color-scheme: dark; --bg:#080b12; --panel:#101622; --line:#243047; --text:#f2f6ff; --muted:#96a3bb; --cyan:#61e4ff; --green:#5cf2a5; --amber:#ffd166; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(circle at 80% -10%,#143451 0,transparent 45%),var(--bg); color:var(--text); font:15px/1.55 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(940px,calc(100% - 32px)); margin:0 auto; padding:48px 0; }
+    header { display:flex; justify-content:space-between; gap:20px; align-items:flex-start; margin-bottom:28px; }
+    .eyebrow { color:var(--cyan); font-size:12px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; }
+    h1 { margin:8px 0 6px; font-size:clamp(28px,5vw,46px); line-height:1.08; letter-spacing:-.035em; }
+    .sub { color:var(--muted); margin:0; max-width:600px; }
+    #status-pill { flex:none; border:1px solid var(--line); border-radius:999px; padding:8px 12px; color:var(--amber); background:#171a20; font-size:11px; font-weight:900; letter-spacing:.1em; }
+    #status-pill[data-phase="online"] { color:var(--green); border-color:#286348; background:#0e211a; }
+    .panel { background:color-mix(in srgb,var(--panel) 94%,transparent); border:1px solid var(--line); border-radius:18px; padding:22px; box-shadow:0 20px 60px #0004; }
+    #status-message { margin:0 0 20px; font-size:17px; }
+    .facts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+    .fact { background:#0a0f18; border:1px solid #1c2638; border-radius:12px; padding:13px; min-width:0; }
+    .label { display:block; color:var(--muted); font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; margin-bottom:5px; }
+    .value { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px; }
+    .instructions { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:22px 0; }
+    .step { color:var(--muted); font-size:13px; }
+    .step b { display:block; color:var(--text); margin-bottom:3px; }
+    .toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:24px 0 10px; }
+    h2 { margin:0; font-size:14px; letter-spacing:.02em; }
+    .buttons { display:flex; gap:8px; }
+    button { border:1px solid var(--line); border-radius:9px; background:#151e2d; color:var(--text); padding:8px 12px; cursor:pointer; font:inherit; font-size:12px; }
+    button:hover { border-color:var(--cyan); }
+    #event-log { height:230px; overflow:auto; background:#070a10; border:1px solid var(--line); border-radius:12px; padding:14px; font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace; color:#bdc9dc; }
+    .event-line { border-bottom:1px solid #121a27; padding:3px 0; overflow-wrap:anywhere; }
+    footer { color:var(--muted); font-size:12px; margin-top:18px; display:flex; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+    .secure { color:var(--green); }
+    @media (max-width:680px) { main{padding:28px 0} header{display:block} #status-pill{display:inline-block;margin-top:18px}.facts,.instructions{grid-template-columns:1fr}.toolbar{align-items:flex-start;flex-direction:column} }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="eyebrow">No Supabase · Local Windows transport</div>
+      <h1>Direct Studio Bridge</h1>
+      <p class="sub">This tab carries Arena traffic while the v3 launcher carries Roblox Studio traffic. Keep both open during development.</p>
+    </div>
+    <div id="status-pill" data-phase="starting"><span id="status-label">STARTING</span></div>
+  </header>
+
+  <section class="panel" aria-live="polite">
+    <p id="status-message">Loading the local bridge…</p>
+    <div class="facts">
+      <div class="fact"><span class="label">Session</span><span class="value" id="session-id">Waiting for Windows</span></div>
+      <div class="fact"><span class="label">Studio</span><span class="value" id="studio-id">Waiting for handshake</span></div>
+      <div class="fact"><span class="label">MCP tools</span><span class="value" id="tool-count">—</span></div>
+    </div>
+  </section>
+
+  <section class="instructions" aria-label="Connection requirements">
+    <div class="step"><b>1 · Run v3 on Windows</b>Use ARENA_DIRECT_CONNECT_v3.bat and leave its CMD open.</div>
+    <div class="step"><b>2 · Keep this tab open</b>It performs registration and polling through Arena’s preview connection.</div>
+    <div class="step"><b>3 · Keep Studio in Edit</b>Enable Studio as MCP server. Closing Studio or this tab pauses the bridge.</div>
+  </section>
+
+  <div class="toolbar">
+    <h2>Connection events</h2>
+    <div class="buttons"><button id="clear-log" type="button">Clear log</button><button id="reconnect" type="button">Reconnect</button></div>
+  </div>
+  <div id="event-log" role="log" aria-label="Bridge connection events"></div>
+
+  <footer><span class="secure">Authenticated localhost control · no credentials in this page</span><span>Transport v3.0.0</span></footer>
+</main>
+<noscript>This bridge needs JavaScript enabled to communicate with the local launcher.</noscript>
+<script src="/bridge.js" defer></script>
+</body>
+</html>
