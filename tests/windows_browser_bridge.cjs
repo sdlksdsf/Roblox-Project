@@ -101,13 +101,18 @@ class Cdp {
   }
 }
 
-function forwardRelay(paused) {
+async function forwardRelay(paused, sessionId) {
   const source = paused.request;
   const target = new URL(source.url);
   const headers = { ...source.headers, Host: `127.0.0.1:${directPort}` };
   delete headers["content-length"];
   delete headers["Content-Length"];
-  const body = source.postData === undefined ? null : Buffer.from(source.postData, "utf8");
+  let postData = source.postData;
+  if (postData === undefined && source.hasPostData) {
+    const result = await cdp.call("Network.getRequestPostData", { requestId: paused.requestId }, sessionId);
+    postData = result.postData;
+  }
+  const body = postData === undefined ? null : Buffer.from(postData, "utf8");
   return new Promise((resolve, reject) => {
     const request = http.request({
       hostname: "127.0.0.1",
@@ -122,7 +127,7 @@ function forwardRelay(paused) {
       response.on("end", () => {
         const responseHeaders = [];
         for (const [name, value] of Object.entries(response.headers)) {
-          if (["connection", "keep-alive", "transfer-encoding"].includes(name.toLowerCase())) continue;
+          if (["connection", "keep-alive", "transfer-encoding", "content-length"].includes(name.toLowerCase())) continue;
           for (const item of Array.isArray(value) ? value : [value]) {
             if (item !== undefined) responseHeaders.push({ name, value: String(item) });
           }
@@ -171,6 +176,7 @@ async function main() {
   const { sessionId } = await cdp.call("Target.attachToTarget", { targetId, flatten: true });
   await cdp.call("Page.enable", {}, sessionId);
   await cdp.call("Runtime.enable", {}, sessionId);
+  await cdp.call("Network.enable", {}, sessionId);
   cdp.on("Runtime.exceptionThrown", (params) => {
     log(`BROWSER_EXCEPTION ${params.exceptionDetails?.text || "unknown"}`);
   });
@@ -182,7 +188,7 @@ async function main() {
   });
   cdp.on("Fetch.requestPaused", async (params, eventSessionId) => {
     try {
-      const result = await forwardRelay(params);
+      const result = await forwardRelay(params, eventSessionId);
       await cdp.call("Fetch.fulfillRequest", { requestId: params.requestId, ...result }, eventSessionId);
     } catch (error) {
       log(`BROWSER_RELAY_ERROR ${error.message}`);

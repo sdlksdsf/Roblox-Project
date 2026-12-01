@@ -303,7 +303,12 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(supplied, self.bridge.bridge_key)
 
     def send_data(self, status: int, data: Any, action: str, text: bool = False) -> None:
-        if text:
+        if status in (204, 304):
+            # RFC 9110: these responses have no content. Writing JSON here leaves
+            # bytes that persistent HTTP clients can misparse as the next reply.
+            body = b""
+            content_type = "text/plain; charset=utf-8"
+        elif text:
             body = str(data).encode("utf-8")
             content_type = "text/plain; charset=utf-8"
         else:

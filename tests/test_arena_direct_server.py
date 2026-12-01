@@ -55,6 +55,15 @@ class DirectBridgeTests(unittest.TestCase):
         status, _ = self.request("GET", "/roblox-mcp?action=agent-status", authorized=False)
         self.assertEqual(status, 403)
 
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.request("OPTIONS", "/roblox-mcp?action=poll", headers={"Origin": "http://127.0.0.1:8766"})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 204)
+        self.assertEqual(response.getheader("Content-Length"), "0")
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(response.read(), b"")
+        connection.close()
+
     def test_bridge_page_and_script_are_public_but_contain_no_credentials(self) -> None:
         status, page = self.request("GET", "/bridge", authorized=False)
         self.assertEqual(status, 200)
