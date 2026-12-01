@@ -303,8 +303,7 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     process_start_fix = (
         process_start_anchor
         + "        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)\n"
-        + "        $script:studioInput = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, $utf8NoBom)\n"
-        + "        $script:studioInput.AutoFlush = $true\n"
+        + "        $script:studioInput = $proc.StandardInput.BaseStream\n"
         + "        $script:studioOutput = New-Object System.IO.StreamReader($proc.StandardOutput.BaseStream, $utf8NoBom)\n"
     )
     if process_start_anchor not in payload:
@@ -312,8 +311,12 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     payload = payload.replace(process_start_anchor, process_start_fix, 1)
     payload = payload.replace(
         "    $Proc.StandardInput.WriteLine($Json)\n    $Proc.StandardInput.Flush()",
-        "    if ($script:studioInput) { $script:studioInput.WriteLine($Json); $script:studioInput.Flush() }\n"
-        "    else { $Proc.StandardInput.WriteLine($Json); $Proc.StandardInput.Flush() }",
+        "    if ($Json.Length -gt 0 -and [int]$Json[0] -eq 0xFEFF) { $Json = $Json.Substring(1) }\n"
+        "    $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes($Json + \"`n\")\n"
+        "    $inputStream = $Proc.StandardInput.BaseStream\n"
+        "    if ($script:studioInput) { $inputStream = $script:studioInput }\n"
+        "    $inputStream.Write($jsonBytes, 0, $jsonBytes.Length)\n"
+        "    $inputStream.Flush()",
         1,
     )
     payload = payload.replace(
