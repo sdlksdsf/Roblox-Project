@@ -294,16 +294,35 @@ def render_launcher(original: bytes, public_url: str, bridge_key: str, local_key
     payload = payload.replace("$Host.UI.RawUI.WindowTitle = \"Arena pipeline - keep open\"", "$Host.UI.RawUI.WindowTitle = \"Arena DIRECT v3 - local bridge - keep open\"", 1)
     payload = payload.replace("ARENA PIPELINE  ->  Roblox Studio", "ARENA DIRECT LOCAL v3  ->  Roblox Studio")
     payload = payload.replace("run ARENA_CONNECT.bat again", "run ARENA_DIRECT_CONNECT_v3.bat again")
-    encoding_anchor = "        $sp.RedirectStandardError = $false\n"
-    encoding_fix = (
-        encoding_anchor
-        + "        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)\n"
-        + "        $sp.StandardInputEncoding = $utf8NoBom\n"
-        + "        $sp.StandardOutputEncoding = $utf8NoBom\n"
+    payload = payload.replace(
+        "$script:studio = $null\n",
+        "$script:studio = $null\n$script:studioInput = $null\n$script:studioOutput = $null\n",
+        1,
     )
-    if encoding_anchor not in payload:
-        raise ValueError("Could not find the MCP process encoding configuration")
-    payload = payload.replace(encoding_anchor, encoding_fix, 1)
+    process_start_anchor = "        [void]$proc.Start()\n"
+    process_start_fix = (
+        process_start_anchor
+        + "        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)\n"
+        + "        $script:studioInput = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, $utf8NoBom)\n"
+        + "        $script:studioInput.AutoFlush = $true\n"
+        + "        $script:studioOutput = New-Object System.IO.StreamReader($proc.StandardOutput.BaseStream, $utf8NoBom)\n"
+    )
+    if process_start_anchor not in payload:
+        raise ValueError("Could not find the MCP process start operation")
+    payload = payload.replace(process_start_anchor, process_start_fix, 1)
+    payload = payload.replace(
+        "    $Proc.StandardInput.WriteLine($Json)\n    $Proc.StandardInput.Flush()",
+        "    if ($script:studioInput) { $script:studioInput.WriteLine($Json); $script:studioInput.Flush() }\n"
+        "    else { $Proc.StandardInput.WriteLine($Json); $Proc.StandardInput.Flush() }",
+        1,
+    )
+    payload = payload.replace(
+        "        $task = $Proc.StandardOutput.ReadLineAsync()",
+        "        $outputReader = $Proc.StandardOutput\n"
+        "        if ($script:studioOutput) { $outputReader = $script:studioOutput }\n"
+        "        $task = $outputReader.ReadLineAsync()",
+        1,
+    )
 
     relay_start = payload.find("function Invoke-Relay {")
     relay_end = payload.find("function Get-BridgeLua {", relay_start)
