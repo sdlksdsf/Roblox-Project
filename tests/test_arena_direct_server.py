@@ -64,6 +64,10 @@ class DirectBridgeTests(unittest.TestCase):
         self.assertEqual(response.read(), b"")
         connection.close()
 
+        status, result = self.request("POST", "/roblox-mcp?action=register", {})
+        self.assertEqual(status, 400)
+        self.assertIn("session_id", result["error"])
+
     def test_bridge_page_and_script_are_public_but_contain_no_credentials(self) -> None:
         status, page = self.request("GET", "/bridge", authorized=False)
         self.assertEqual(status, 200)

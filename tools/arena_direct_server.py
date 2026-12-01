@@ -322,8 +322,12 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge-Key")
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        if self.command != "HEAD" and body:
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+                return
         self.log_action(action, status)
 
     def send_static(self, filename: str, content_type: str, action: str) -> None:
@@ -343,7 +347,11 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
             )
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+                return
         self.log_action(action, 200)
 
     def read_body(self) -> bytes:
@@ -448,6 +456,11 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("JSON body must be an object")
             if action == "register":
+                session_id = body.get("session_id")
+                if not isinstance(session_id, str) or not (8 <= len(session_id) <= 200):
+                    raise ValueError("Registration requires a valid session_id")
+                if not all(isinstance(body.get(field), str) and body.get(field) for field in ("init_raw", "tools_raw")):
+                    raise ValueError("Registration is incomplete")
                 self.send_data(200, self.bridge.state.register(body), action)
             elif action == "agent-enqueue":
                 self.send_data(200, self.bridge.state.enqueue(body), action)
