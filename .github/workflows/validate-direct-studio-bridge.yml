@@ -2,6 +2,13 @@ name: Validate direct Studio bridge
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/564c4c1c-roblox-project
+    paths:
+      - "tools/**"
+      - "tests/**"
+      - ".github/workflows/validate-direct-studio-bridge.yml"
 
 permissions:
   contents: read
