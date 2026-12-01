@@ -117,6 +117,7 @@ async function forwardRelay(paused, sessionId) {
     postData = result.postData;
   }
   const body = postData === undefined ? null : Buffer.from(postData, "utf8");
+  if (body) headers["Content-Length"] = String(body.length);
   log(`BROWSER_FORWARD ${source.method} ${target.pathname} action=${target.searchParams.get("action") || ""} inline=${inlineLength} body=${body ? body.length : 0}`);
   return new Promise((resolve, reject) => {
     const request = http.request({
