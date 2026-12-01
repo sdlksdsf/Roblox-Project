@@ -42,6 +42,9 @@ class LauncherGenerationTests(unittest.TestCase):
         self.assertEqual(bridge.group(1), self.bridge_key)
         self.assertEqual(local.group(1), self.local_key)
         self.assertIn('$PIPELINE_VERSION = "3.0.0"', self.payload)
+        self.assertIn("$sp.StandardInputEncoding = $utf8NoBom", self.payload)
+        self.assertIn("$sp.StandardOutputEncoding = $utf8NoBom", self.payload)
+        self.assertIn("New-Object System.Text.UTF8Encoding($false)", self.payload)
         self.assertIn("build 3.0.0", self.rendered.decode("utf-8"))
         self.assertIn("arena_direct_local.ps1", self.rendered.decode("utf-8"))
 
