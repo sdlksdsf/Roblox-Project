@@ -68,6 +68,26 @@ class DirectBridgeTests(unittest.TestCase):
         status, _ = self.request("GET", "/roblox-mcp?action=agent-status", authorized=False)
         self.assertEqual(status, 403)
 
+    def test_browser_telemetry_is_available_before_bootstrap_and_redacts_key(self) -> None:
+        status, result = self.request(
+            "POST",
+            "/bridge-telemetry",
+            {"event": "page-loaded", "message": f"test marker {self.key}"},
+            authorized=False,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+        status, current = self.request("GET", "/roblox-mcp?action=agent-status")
+        self.assertEqual(status, 200)
+        event = current["bridge_events"][-1]
+        self.assertEqual(event["event"], "page-loaded")
+        self.assertNotIn(self.key, event["message"])
+        self.assertIn("[redacted]", event["message"])
+        status, _ = self.request(
+            "POST", "/bridge-telemetry", {"event": "invalid", "message": "x"}, authorized=False
+        )
+        self.assertEqual(status, 400)
+
     def test_full_windows_and_agent_round_trip(self) -> None:
         session = "unit-test-windows-session"
         registration = {

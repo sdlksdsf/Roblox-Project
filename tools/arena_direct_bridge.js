@@ -8,11 +8,12 @@
  * Supabase or other external relay is involved.
  */
 class ArenaDirectController {
-  constructor({ relay, local, log = () => {}, onState = () => {}, sleep = null }) {
+  constructor({ relay, local, log = () => {}, onState = () => {}, telemetry = null, sleep = null }) {
     this.relay = relay;
     this.local = local;
     this.log = log;
     this.onState = onState;
+    this.telemetry = telemetry || (async () => {});
     this.sleep = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.bridgeKey = "";
     this.localKey = "";
@@ -25,6 +26,7 @@ class ArenaDirectController {
 
   async bootstrap() {
     this.onState({ phase: "local", message: "Contacting the Windows launcher on localhost…" });
+    void this.telemetry("local-bootstrap-start", "Contacting 127.0.0.1:8766");
     const boot = await this.local("/bootstrap", {
       method: "POST",
       body: { client: "arena-direct-browser", version: "3.0.0" },
@@ -36,6 +38,7 @@ class ArenaDirectController {
     for (const field of ["bridge_key", "local_key", "session_id", "registration"]) {
       if (!boot[field]) throw new Error(`Windows bootstrap is missing ${field}`);
     }
+    void this.telemetry("local-bootstrap-ok", `Windows responded; studio_mcp=${Boolean(boot.studio_mcp)}`);
     this.bridgeKey = String(boot.bridge_key);
     this.localKey = String(boot.local_key);
     this.sessionId = String(boot.session_id);
@@ -52,6 +55,7 @@ class ArenaDirectController {
 
   async register() {
     if (!this.registration) throw new Error("Cannot register before Windows bootstrap");
+    void this.telemetry("relay-register-start", "Local bootstrap succeeded; contacting Arena relay");
     const result = await this.relay("register", {
       method: "POST",
       key: this.bridgeKey,
@@ -63,6 +67,7 @@ class ArenaDirectController {
     }
     this.registered = true;
     this.consecutiveErrors = 0;
+    void this.telemetry("relay-register-ok", `Arena confirmed ${Number(result.tool_count || 0)} tools`);
     const status = await this.local("/status", {
       method: "POST",
       key: this.localKey,
@@ -143,6 +148,7 @@ class ArenaDirectController {
     this.consecutiveErrors += 1;
     this.registered = false;
     const message = error instanceof Error ? error.message : String(error);
+    void this.telemetry("error", message);
     this.onState({ phase: "reconnecting", message: `Reconnecting: ${message}` });
     this.log(`Connection attempt ${this.consecutiveErrors} failed: ${message}`);
     if (this.consecutiveErrors >= 3 && this.registration) {
@@ -261,12 +267,19 @@ function startBrowserBridge() {
     if (state.studioId) byId("studio-id").textContent = state.studioId;
     if (state.toolCount !== undefined) byId("tool-count").textContent = String(state.toolCount);
   };
+  const telemetry = (event, message) => fetch("/bridge-telemetry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify({ event, message: String(message).slice(0, 450) }),
+    cache: "no-store",
+  }).catch(() => {});
   const transport = createBrowserTransport();
-  const controller = new ArenaDirectController({ ...transport, log, onState });
+  const controller = new ArenaDirectController({ ...transport, log, onState, telemetry });
   byId("reconnect").addEventListener("click", () => window.location.reload());
   byId("clear-log").addEventListener("click", () => { logElement.textContent = ""; });
   window.addEventListener("beforeunload", () => controller.stop());
   log("Bridge tab started. Contacting the local v3 launcher…");
+  void telemetry("page-loaded", `origin=${window.location.origin}; topLevel=${window.top === window.self}; secure=${window.isSecureContext}`);
   controller.run();
 }
 

@@ -8,6 +8,7 @@ function harness(overrides = {}) {
   const events = [];
   const localCalls = [];
   const relayCalls = [];
+  const telemetryEvents = [];
   const registration = {
     session_id: "windows-v3-session",
     machine: "PowerShell-Local-v3",
@@ -45,9 +46,10 @@ function harness(overrides = {}) {
     local,
     relay,
     log: (message) => events.push(message),
+    telemetry: async (event, message) => telemetryEvents.push({ event, message }),
     sleep: async () => {},
   });
-  return { controller, events, localCalls, relayCalls, registration };
+  return { controller, events, localCalls, relayCalls, registration, telemetryEvents };
 }
 
 test("v3 bootstraps Windows and confirms registration before polling", async () => {
@@ -61,6 +63,9 @@ test("v3 bootstraps Windows and confirms registration before polling", async () 
   assert.equal(h.localCalls[1].path, "/status");
   assert.equal(h.localCalls[1].options.key, "test-local-key-not-a-real-secret");
   assert.equal(h.localCalls[1].options.body.state, "registered");
+  assert.deepEqual(h.telemetryEvents.map((entry) => entry.event), [
+    "local-bootstrap-start", "local-bootstrap-ok", "relay-register-start", "relay-register-ok",
+  ]);
 });
 
 test("v3 forwards an exact MCP request and returns the JSON-RPC reply", async () => {

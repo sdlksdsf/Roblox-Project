@@ -92,6 +92,7 @@ class BridgeState:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.seen_at: dict[str, float] = {}
         self.queue: list[QueueMessage] = []
+        self.telemetry: list[dict[str, str]] = []
         self.next_message_id = 1
         self.random = random.SystemRandom()
 
@@ -151,6 +152,19 @@ class BridgeState:
             "studio_summary": summary,
         }
 
+    def record_telemetry(self, event: str, message: str) -> dict[str, Any]:
+        allowed = {
+            "page-loaded", "local-bootstrap-start", "local-bootstrap-ok",
+            "relay-register-start", "relay-register-ok", "error",
+        }
+        if event not in allowed:
+            raise ValueError("Unknown telemetry event")
+        with self.condition:
+            self.telemetry.append({"at": utc_now(), "event": event, "message": message[:500]})
+            if len(self.telemetry) > 30:
+                self.telemetry = self.telemetry[-30:]
+        return {"ok": True}
+
     def status(self) -> dict[str, Any]:
         with self.condition:
             ordered = sorted(
@@ -170,6 +184,7 @@ class BridgeState:
                 "last_seen_seconds_ago": age,
                 "latest_session": latest,
                 "recent_sessions": recent,
+                "bridge_events": list(self.telemetry[-10:]),
             }
 
     def enqueue(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -390,6 +405,21 @@ class DirectBridgeHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler naming
         path, query = self.query()
         action = query.get("action", [""])[0]
+        if path == "/bridge-telemetry":
+            try:
+                raw = self.read_body()
+                if len(raw) > 16384:
+                    raise ValueError("Telemetry is too large")
+                body = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(body, dict):
+                    raise ValueError("Telemetry must be an object")
+                event = str(body.get("event") or "")
+                message = str(body.get("message") or "").replace(self.bridge.bridge_key, "[redacted]")
+                result = self.bridge.state.record_telemetry(event, message)
+                self.send_data(200, result, "bridge-telemetry")
+            except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
+                self.send_data(400, {"error": str(error)}, "bridge-telemetry")
+            return
         if path not in ("/", "/roblox-mcp"):
             self.send_data(404, {"error": "Not found"}, "not-found")
             return
